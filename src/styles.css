@@ -1,0 +1,79 @@
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #9ba8c4;
+  font-family: Arial, Helvetica, sans-serif;
+  touch-action: none;
+}
+
+button {
+  font: inherit;
+}
+
+.app-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.render-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+}
+
+.game-badge {
+  position: fixed;
+  right: 14px;
+  top: 14px;
+  width: 76px;
+  height: 76px;
+  border-radius: 18px;
+  overflow: hidden;
+  z-index: 5;
+  box-shadow: 0 10px 24px rgba(25, 36, 54, 0.18);
+  background: linear-gradient(135deg, #ef1f59, #2aa7ff 46%, #80d90d);
+}
+
+.badge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 5px;
+  transform: rotate(5deg);
+}
+
+.badge-tile {
+  height: 20px;
+  border-radius: 5px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  font-weight: 900;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35);
+}
+
+.badge-face {
+  color: #263342;
+  font-size: 14px;
+}
+
+@media (max-width: 620px) {
+  .game-badge {
+    width: 58px;
+    height: 58px;
+    border-radius: 14px;
+  }
+
+  .badge-tile {
+    height: 15px;
+    font-size: 13px;
+  }
+}
