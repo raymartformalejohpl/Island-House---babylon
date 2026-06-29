@@ -10,6 +10,13 @@ const assetUrls = {
   yellow: new URL("../assets/yellowblock.glb", import.meta.url).href
 };
 
+const soundUrls = {
+  bgMusic: new URL("../assets/sfx/happy_piano_loop.mp3", import.meta.url).href,
+  blockage: new URL("../assets/sfx/lever_turn.wav", import.meta.url).href,
+  fly: new URL("../assets/sfx/progress_fly.mp3", import.meta.url).href,
+  tap: new URL("../assets/sfx/Tap.wav", import.meta.url).href
+};
+
 const dirs = {
   up: { x: 0, y: 1, z: 0, visualAngle: 0 },
   down: { x: 0, y: -1, z: 0, visualAngle: Math.PI },
@@ -76,6 +83,64 @@ export function createIslandScene(canvas, callbacks) {
   let busy = false;
   let assetContainers = {};
   let sceneBuildId = 0;
+  let sounds = {};
+  let bgMusicStarted = false;
+
+  const createAudio = (url, { loop = false, volume = 1 } = {}) => {
+    const audio = new Audio(url);
+    audio.preload = "auto";
+    audio.loop = loop;
+    audio.volume = volume;
+    return audio;
+  };
+
+  const playAudio = (audio) => {
+    const playPromise = audio.play();
+    if (playPromise?.catch) {
+      playPromise.catch(() => {});
+    }
+  };
+
+  const setupSounds = () => {
+    if (sounds.bgMusic) {
+      return;
+    }
+
+    sounds = {
+      bgMusic: createAudio(soundUrls.bgMusic, { loop: true, volume: 0.22 }),
+      blockage: createAudio(soundUrls.blockage, { volume: 0.85 }),
+      fly: createAudio(soundUrls.fly, { volume: 0.8 }),
+      tap: createAudio(soundUrls.tap, { volume: 0.75 })
+    };
+  };
+
+  const startBgMusic = () => {
+    setupSounds();
+    if (bgMusicStarted || !sounds.bgMusic) {
+      return;
+    }
+
+    bgMusicStarted = true;
+    playAudio(sounds.bgMusic);
+  };
+
+  const playSfx = (name) => {
+    setupSounds();
+    const sound = sounds[name];
+    if (!sound) {
+      return;
+    }
+
+    sound.currentTime = 0;
+    playAudio(sound);
+  };
+
+  const stopSounds = () => {
+    Object.values(sounds).forEach((sound) => {
+      sound.pause();
+      sound.currentTime = 0;
+    });
+  };
 
   const updateRemaining = () => {
     blocks = blocks.filter((block) => block && !block.isDisposed());
@@ -467,6 +532,8 @@ export function createIslandScene(canvas, callbacks) {
       return;
     }
 
+    playSfx("blockage");
+
     const original = mesh.position.clone();
     const dir = dirs[dirName];
     const offset = new BABYLON.Vector3(dir.x, dir.y, dir.z).scale(0.16);
@@ -486,6 +553,7 @@ export function createIslandScene(canvas, callbacks) {
   const flyAway = (mesh) => {
     const meta = mesh.metadata;
     const dir = dirs[meta.dirName];
+    playSfx("fly");
     swapBlockAsset(mesh, "leaf", meta.dirName);
     meta.leaving = true;
     occupancy.delete(cellKey(meta.x, meta.y, meta.z));
@@ -545,8 +613,8 @@ export function createIslandScene(canvas, callbacks) {
       meta.y = targetCell.y;
       meta.z = targetCell.z;
       occupancy.set(cellKey(meta.x, meta.y, meta.z), mesh);
-      bumpBlocker(blocker, meta.dirName);
       swapBlockAsset(blocker, "roof", blocker.metadata?.dirName);
+      bumpBlocker(blocker, meta.dirName);
       callbacks.onMessage("Blocked. The cube stopped at the cube in its lane.");
       window.setTimeout(() => {
         restoreBlockAsset(mesh);
@@ -566,13 +634,15 @@ export function createIslandScene(canvas, callbacks) {
       return;
     }
 
+    playSfx("tap");
+
     const path = scanMovePath(mesh);
     if (!path.isClear) {
       if (sameCell(path.targetCell, mesh.metadata)) {
         busy = true;
         callbacks.onMessage("Blocked. The next cube is directly in the way.");
         swapBlockAsset(mesh, "yellow", mesh.metadata.dirName);
-        window.setTimeout(() => swapBlockAsset(path.blocker, "roof", path.blocker.metadata?.dirName), 250);
+        swapBlockAsset(path.blocker, "roof", path.blocker.metadata?.dirName);
         pulseBlocked(mesh);
         bumpBlocker(path.blocker, mesh.metadata.dirName);
         window.setTimeout(() => {
@@ -797,6 +867,68 @@ export function createIslandScene(canvas, callbacks) {
     oar.isPickable = false;
   };
 
+
+  const smoothStep = (value) => value * value * (3 - 2 * value);
+  const lerp = (start, end, amount) => start + (end - start) * amount;
+  const lerpVector = (start, end, amount) => new BABYLON.Vector3(
+    lerp(start.x, end.x, amount),
+    lerp(start.y, end.y, amount),
+    lerp(start.z, end.z, amount)
+  );
+
+  const playIntroCameraAnimation = (camera, buildId) => {
+    const intro = {
+      startAlpha: -Math.PI / 3.25,
+      orbitAlpha: -Math.PI / 1.55,
+      finalAlpha: -Math.PI / 1.72,
+      startBeta: Math.PI / 2.35,
+      finalBeta: Math.PI / 2.55,
+      startRadius: 62,
+      finalRadius: 23,
+      startTarget: new BABYLON.Vector3(0, 7.8, 0),
+      finalTarget: new BABYLON.Vector3(0.85, 6.25, -0.75),
+      orbitDuration: 1300,
+      zoomDuration: 1500
+    };
+
+    camera.detachControl(canvas);
+    camera.alpha = intro.startAlpha;
+    camera.beta = intro.startBeta;
+    camera.radius = intro.startRadius;
+    camera.target.copyFrom(intro.startTarget);
+
+    const startedAt = performance.now();
+    const observer = scene.onBeforeRenderObservable.add(() => {
+      if (buildId !== sceneBuildId || camera.isDisposed()) {
+        scene.onBeforeRenderObservable.remove(observer);
+        return;
+      }
+
+      const elapsed = performance.now() - startedAt;
+      if (elapsed < intro.orbitDuration) {
+        const amount = smoothStep(elapsed / intro.orbitDuration);
+        camera.alpha = lerp(intro.startAlpha, intro.orbitAlpha, amount);
+        camera.beta = intro.startBeta;
+        camera.radius = intro.startRadius;
+        camera.target.copyFrom(intro.startTarget);
+        return;
+      }
+
+      const zoomElapsed = Math.min(elapsed - intro.orbitDuration, intro.zoomDuration);
+      const amount = smoothStep(zoomElapsed / intro.zoomDuration);
+      camera.alpha = lerp(intro.orbitAlpha, intro.finalAlpha, amount);
+      camera.beta = lerp(intro.startBeta, intro.finalBeta, amount);
+      camera.radius = lerp(intro.startRadius, intro.finalRadius, amount);
+      camera.target.copyFrom(lerpVector(intro.startTarget, intro.finalTarget, amount));
+
+      if (zoomElapsed >= intro.zoomDuration) {
+        scene.onBeforeRenderObservable.remove(observer);
+        camera.lowerBetaLimit = intro.finalBeta;
+        camera.upperBetaLimit = intro.finalBeta;
+        camera.attachControl(canvas, true);
+      }
+    });
+  };
   const buildScene = async () => {
     const currentBuildId = ++sceneBuildId;
     const buildSceneRef = new BABYLON.Scene(engine);
@@ -805,11 +937,13 @@ export function createIslandScene(canvas, callbacks) {
     blocks = [];
     occupancy = new Map();
     busy = false;
+    setupSounds();
 
-    const camera = new BABYLON.ArcRotateCamera("camera", -Math.PI / 2.9, Math.PI / 2.65, 33, new BABYLON.Vector3(0, 6.5, 0), scene);
-    camera.attachControl(canvas, true);
+    const camera = new BABYLON.ArcRotateCamera("camera", -Math.PI / 3.25, Math.PI / 2.35, 62, new BABYLON.Vector3(0, 7.8, 0), scene);
     camera.lowerRadiusLimit = 10;
-    camera.upperRadiusLimit = 55;
+    camera.upperRadiusLimit = 70;
+    camera.lowerBetaLimit = null;
+    camera.upperBetaLimit = null;
     camera.wheelDeltaPercentage = 0.02;
     camera.panningSensibility = 0;
 
@@ -837,6 +971,7 @@ export function createIslandScene(canvas, callbacks) {
     buildHouse();
     buildPalm();
     buildBoat();
+    playIntroCameraAnimation(camera, currentBuildId);
     updateRemaining();
     callbacks.onMessage(callbacks.initialMessage);
   };
@@ -852,6 +987,7 @@ export function createIslandScene(canvas, callbacks) {
     }
   });
   window.addEventListener("resize", resize);
+  window.addEventListener("pointerdown", startBgMusic, { passive: true });
 
   return {
     reset() {
@@ -862,6 +998,8 @@ export function createIslandScene(canvas, callbacks) {
     },
     dispose() {
       window.removeEventListener("resize", resize);
+      window.removeEventListener("pointerdown", startBgMusic);
+      stopSounds();
       sceneBuildId += 1;
       if (scene) {
         scene.dispose();
